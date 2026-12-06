@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- build: the old-query redirect script on a page now writes non-ASCII targets as `\uXXXX`, like PHP (it was the
+  only byte difference, on pages with Vietnamese URLs and `?paged=` links). The test fixture covers this case now.
+
 ## 0.1.0 (early)
 
 - First release: the php_wp2cf 0.1.3 pipeline (with its unreleased fixes up to 2026-12-06: WordPress check with

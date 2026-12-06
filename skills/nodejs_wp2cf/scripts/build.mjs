@@ -45,7 +45,8 @@ function render(it, shellsMap, defShell) {
   // the visitor to where that content lives now. Keys = content params only, sorted (see lib/util.mjs).
   let alias = '';
   if (it.queryAliases && Object.keys(it.queryAliases).length) {
-    const json = jsonEncode(it.queryAliases);
+    // PHP json_encode(…, JSON_UNESCAPED_SLASHES): non-ASCII as \uXXXX (not JSON_UNESCAPED_UNICODE)
+    const json = JSON.stringify(it.queryAliases).replace(/[\u0080-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
     alias = '<script id="wp2cf-query-alias">(function(m){var q=location.search.slice(1).split(\'&\').filter(function(x){return /^(query-\\d+-page|paged|page|page_id|p|cat|tag|author|m|year|monthnum|day|cpage|e-page-[\\w-]+|product-page)=[\\w-]+$/.test(x)}).sort().join(\'&\');if(q&&m[q])location.replace(m[q]+location.hash)})(' + json + ')</script>';
   }
   const seo = it.seo ? it.seo : '<title>' + escHtml(it.title ?? site.name) + '</title>';
