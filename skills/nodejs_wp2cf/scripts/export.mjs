@@ -16,12 +16,21 @@ if (!a.out) fail('usage: export.mjs --out <dir>', 2);
 const ws = workspace(realOr(a.out));
 const survey = readJson(ws.survey);
 if (!survey) fail('run survey.mjs first');
-const MAX = parseInt(a['max-pages'] ?? 5000, 10);
-const CONC = parseInt(a.concurrency ?? 6, 10);
+if (survey.isWordPress === false) fail(`not a WordPress site (see ${ws.survey}) — wp2cf only migrates WordPress`, 3);
+const MAX = parseInt(a['max-pages'] ?? 5000, 10) || 0;
+const CONC = parseInt(a.concurrency ?? 6, 10) || 0;
+if (MAX < 1 || CONC < 1) fail('--max-pages and --concurrency must be at least 1', 2);
 const SAMPLE = Boolean(a.sample);
 const origin = survey.origin;
 const hosts = survey.hosts;
-const inputUrl = survey.input.startsWith('http') ? survey.input : `https://${survey.input}`;
+let inputUrl = survey.input.startsWith('http') ? survey.input : `https://${survey.input}`;
+// example.com/blog redirecting to /blog/: the crawl root is /blog/, not / (only this case; a homepage that
+// redirects elsewhere, e.g. / → /en/, keeps the root of the URL as typed)
+{
+  const pathOf = (u) => { const m = String(u ?? '').match(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^?#]*)/i); return m ? m[1] : ''; };
+  const typedPath = pathOf(inputUrl) || '/';
+  if (!typedPath.endsWith('/') && pathOf(survey.homeUrl) === `${typedPath}/`) inputUrl = survey.homeUrl;
+}
 const basePath = (new URL(inputUrl).pathname || '/').replace(/[^/]*$/, '') || '/';
 const assets = new Assets(origin, hosts, ws.public, 8, basePath);
 const notNull = (x) => x !== null && x !== undefined && x !== '' && x !== false;
@@ -139,7 +148,7 @@ if (!crawl) {
         if (!r.ok) { crawl.failures.push([old, r.status]); continue; }
         if (!(r.headers['content-type'] ?? '').includes('text/html')) continue;
         const file = hash36(p) + '.html';
-        fs.writeFileSync(`${ws.raw}/${file}`, r.body);
+        writeFile(`${ws.raw}/${file}`, r.body);
         crawl.pages[p] = file;
         if (!SAMPLE) {
           const html = bodyText(r);
@@ -158,7 +167,13 @@ if (!crawl) {
   const mainText = (file) => {
     const d = dom(fs.readFileSync(`${ws.raw}/${file}`, 'utf8'));
     for (const n of qsa(d, 'script, style, noscript, form')) remove(n);
-    return (d.body ? textContent(d.body) : '').replace(/\s+/gu, ' ').trim();
+    // text plus image/link/embed targets (query strings dropped), so a page 2 with other images but the same
+    // captions is not mistaken for page 1
+    const refs = [];
+    for (const n of qsa(d, 'img[src], img[data-src], source[srcset], a[href], iframe[src], video[src]'))
+      for (const k of ['src', 'data-src', 'srcset', 'href']) if (attr(n, k) !== null) refs.push(attr(n, k).replace(/\?[^\s,]*/g, ''));
+    refs.sort(strcmp);
+    return (d.body ? textContent(d.body) : '').replace(/\s+/gu, ' ').trim() + '\n' + [...new Set(refs)].join('\n');
   };
   for (const [to, from] of Object.entries(queries)) {
     const b = from.split('?')[0];
@@ -360,6 +375,8 @@ for (const [k, ps] of groups) {
   rootPath.set(k, diffs.length ? lca(diffs) : null);
 }
 
+// URL a page had on the old site (base for its relative asset references)
+const urlOfPage = (p) => origin + encPath((queryOld[p] ?? p).split('?')[0]);
 const refs = new Set(crawl.sample?.references ?? []);
 const pages = new Map();
 for (const [k, ps] of groups) {
@@ -378,12 +395,12 @@ for (const [k, ps] of groups) {
       replaceWithComment(node, 'WP2CF-CONTENT');
       const n = normalize(innerHTML(doc.body), P.pageTitle);
       const i = n.indexOf('<!--WP2CF-CONTENT-->');
-      const before = n.slice(0, i), after = n.slice(i + '<!--WP2CF-CONTENT-->'.length);
+      const before = i < 0 ? n : n.slice(0, i), after = i < 0 ? '' : n.slice(i + '<!--WP2CF-CONTENT-->'.length);
       shellId = hash36(before + after);
-      if (!shells.has(shellId)) { shells.set(shellId, { before, after, sample: p }); assets.collect(before + after); }
+      if (!shells.has(shellId)) { shells.set(shellId, { before, after, sample: p }); assets.collect(before + after, urlOfPage(p)); }
     }
     body = relativize(body, hosts);
-    assets.collect(body);
+    assets.collect(body, urlOfPage(p));
     delete P.doc;
     pages.set(p, { ...P, body, shellId });
   }
@@ -402,11 +419,21 @@ const toOrigin = (html) => {
 };
 for (const sh of shells.values()) { sh.before = toOrigin(restoreNoscript(sh.before)); sh.after = toOrigin(restoreNoscript(sh.after)); }
 for (const c of pages.values()) { c.body = toOrigin(restoreNoscript(c.body)); c.seo = restoreNoscript(c.seo); }
-for (const sh of shells.values()) assets.collect(sh.before + sh.after); // noscript contents (e.g. <img> fallbacks) were hidden while collecting
-for (const c of pages.values()) assets.collect(c.body);
+for (const sh of shells.values()) assets.collect(sh.before + sh.after, urlOfPage(sh.sample ?? '/')); // noscript contents (e.g. <img> fallbacks) were hidden while collecting
+for (const [p, c] of pages) assets.collect(c.body, urlOfPage(p));
 const byId = (list, k) => new Map(list.map((x) => [x.id, x[k]]));
 const catById = byId(terms.categories, 'slug'), tagById = byId(terms.tags, 'slug'), userById = byId(terms.authors, 'slug');
-const fileFor = (p) => `${ws.content}/pages/${p.replace(/^\/+|\/+$/g, '') || 'index'}.html`;
+// one file per page; build reads the permalink from the frontmatter, so a colliding name (/ and /index/, /a and /a/)
+// just gets a suffix instead of overwriting the other page
+const usedFiles = new Set();
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase()); // PHP strtolower is ASCII-only
+const fileFor = (p) => {
+  const name = p.replace(/^\/+|\/+$/g, '') || 'index';
+  let tryName = name;
+  for (let n = 2; usedFiles.has(asciiLower(tryName)); n++) tryName = `${name}~${n}`;
+  usedFiles.add(asciiLower(tryName));
+  return `${ws.content}/pages/${tryName}.html`;
+};
 const kindOf = (cls) => {
   const h = (w) => new RegExp(`\\b${w}\\b`).test(cls);
   return h('single-post') ? 'post' : (h('page') && !h('archive') && !h('blog') ? 'page'
@@ -444,6 +471,7 @@ for (const [p, c] of pages) {
     lang: c.lang,
     bodyClass: c.bodyClass,
     shell: c.shellId,
+    fullBody: c.shellId === null ? true : null, // whole <body> exported (theme chrome included): build adds no shell
     head: c.head, foot: c.foot,
     seo: c.seo || null, // raw: absolute URLs stay valid after DNS cutover
   };

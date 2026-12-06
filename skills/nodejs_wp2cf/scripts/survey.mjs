@@ -21,6 +21,67 @@ let rest = null, restRoot = null;
 for (const c of [apiLink, `${origin}/wp-json/`, `${origin}/?rest_route=/`].filter(Boolean)) {
   try { const [d] = await httpJson(c); if (d && typeof d === 'object' && 'namespaces' in d) { rest = c; restRoot = d; break; } } catch {}
 }
+// ---------- Is this WordPress? Checked before anything else; a non-WordPress site stops here ----------
+// exit codes: 0 = WordPress, surveyed · 3 = not WordPress (report printed, nothing else done) · 1 = homepage unreachable
+const wpCheck = (() => {
+  const h = home.headers;
+  const gen = String(attr(qs(doc, 'meta[name=generator]'), 'content') ?? '');
+  const sameSite = (re) => { // asset paths on this site (not hotlinked)
+    for (const m of html.matchAll(new RegExp(`(?:src|href)=["']([^"']*${re}[^"']*)["']`, 'gi'))) if (sitePath(m[1], origin, hosts) !== null) return true;
+    return false;
+  };
+  const signals = [
+    // strong: any one of these is enough
+    ['WordPress REST API (wp/v2) answers', 'strong', rest !== null && (restRoot?.namespaces ?? []).includes('wp/v2')],
+    ['<meta name="generator"> says WordPress', 'strong', /^WordPress\b/i.test(gen)],
+    ['REST discovery link (rel="https://api.w.org/") in HTML or Link header', 'strong', apiLink !== null || (h.link ?? '').includes('api.w.org')],
+    // medium: two are needed
+    ['/wp-content/ assets served from this site', 'medium', sameSite('/wp-content/')],
+    ['/wp-includes/ assets served from this site', 'medium', sameSite('/wp-includes/')],
+    ['RSD / xmlrpc.php link or X-Pingback header', 'medium', /xmlrpc\.php/i.test(html) || 'x-pingback' in h],
+    ['WordPress emoji / block library scripts', 'medium', /wp-emoji-release|wp-block-library|wpemojiSettings/.test(html)],
+  ];
+  const strong = signals.filter((x) => x[1] === 'strong' && x[2]);
+  const medium = signals.filter((x) => x[1] === 'medium' && x[2]);
+  const isWp = strong.length > 0 || medium.length >= 2;
+  // what else it may be (markers only, for the report)
+  const hints = [];
+  for (const [name, re] of Object.entries({
+    Shopify: /cdn\.shopify\.com|Shopify\.theme/, Wix: /static\.wixstatic\.com|wix-code/, Squarespace: /static1\.squarespace\.com|Squarespace/,
+    Webflow: /data-wf-site|webflow\.js|assets\.website-files\.com/, Drupal: /\/sites\/default\/files\/|Drupal\.settings|drupal\.js/,
+    Joomla: /\/media\/jui\/|\/media\/system\/js\/|content="Joomla/, Ghost: /ghost-(?:url|portal)|content="Ghost/, 'Next.js': /__NEXT_DATA__|\/_next\/static\//,
+    Nuxt: /__NUXT__|\/_nuxt\//, Gatsby: /___gatsby/, Astro: /\/_astro\//, Hugo: /content="Hugo/, Jekyll: /content="Jekyll/,
+    Magento: /\/static\/version\d+\/frontend\/|mage\/cookies|"Magento_\w+\/js\//, PrestaShop: /var prestashop\b|\/modules\/ps_\w+\//, 'HubSpot CMS': /\/_hcms\/|hubspotusercontent|hs-sites\.com/, Framer: /framerusercontent\.com/,
+  })) if (re.test(html)) hints.push(name);
+  if (gen !== '' && !/^WordPress\b/i.test(gen)) hints.unshift(`generator: ${gen}`);
+  return {
+    isWordPress: isWp,
+    rule: 'WordPress if at least 1 strong signal or 2 medium signals',
+    signals: signals.map((x) => ({ signal: x[0], weight: x[1], found: x[2] })),
+    otherPlatformHints: [...new Set(hints)],
+    server: h.server ?? null, poweredBy: h['x-powered-by'] ?? null,
+    finalUrl: home.url, status: home.status,
+  };
+})();
+if (wpCheck.isWordPress) logmsg('WordPress detected: ' + wpCheck.signals.filter((x) => x.found).map((x) => x.signal).join('; '));
+else {
+  writeJson(ws.survey, { input, homeUrl: home.url, origin, surveyedAt: new Date().toISOString().replace(/\.\d+Z$/, '+00:00'), isWordPress: false, wordpressCheck: wpCheck });
+  const line = (x) => `  [${x.found ? 'x' : ' '}] ${x.weight.padEnd(6)} ${x.signal}`;
+  process.stderr.write([
+    '', `wp2cf: ${origin} is NOT a WordPress site — nothing was migrated.`, '',
+    `  URL checked : ${home.url} (HTTP ${home.status})`,
+    '  Rule        : ' + wpCheck.rule, '  Signals     :',
+    ...wpCheck.signals.map(line),
+    '  Looks like  : ' + (wpCheck.otherPlatformHints.length ? wpCheck.otherPlatformHints.join(', ') : 'no known platform marker'),
+    '  Server      : ' + (wpCheck.server ?? '-') + (wpCheck.poweredBy ? ` / ${wpCheck.poweredBy}` : ''),
+    `  Report      : ${ws.survey}`, '',
+    'wp2cf only migrates WordPress sites. If this is WordPress behind a proxy or with these markers removed,',
+    'check that the homepage HTML or /wp-json/ is reachable without login.', '',
+  ].join('\n') + '\n');
+  console.log(JSON.stringify({ isWordPress: false, wordpressCheck: wpCheck }, null, 4));
+  process.exit(3);
+}
+
 const restUrl = (route, q = '') => {
   if (!rest) return null;
   if (rest.includes('rest_route=')) return `${origin}/?rest_route=${route}` + (q ? `&${q}` : '');
@@ -96,12 +157,12 @@ if (Number.isInteger(counts.media) && counts.media > 15000) risks.push('Very lar
 
 const sorted = (s) => [...s].sort(strcmp);
 const survey = {
-  input, origin, hosts, surveyedAt: new Date().toISOString().replace(/\.\d+Z$/, '+00:00'),
+  input, homeUrl: home.url, origin, hosts, surveyedAt: new Date().toISOString().replace(/\.\d+Z$/, '+00:00'),
   name: restRoot?.name ?? (attr(qs(doc, 'meta[property="og:site_name"]'), 'content') || phpTrim(textContent(qs(doc, 'title') ?? { type: 'root', children: [] }))),
   description: restRoot?.description ?? '',
   lang: attr(qs(doc, 'html'), 'lang') || 'en',
   generator: attr(qs(doc, 'meta[name=generator]'), 'content'),
-  isWordPress: Boolean(rest || /wp-content|wp-includes/.test(html)),
+  isWordPress: true, wordpressCheck: wpCheck,
   rest, namespaces: restRoot?.namespaces ?? [],
   seoPlugin: (restRoot?.namespaces ?? []).find((n) => /yoast|rankmath|aioseo|seopress/i.test(n)) ?? null,
   types, counts,

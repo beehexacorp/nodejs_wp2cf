@@ -43,7 +43,7 @@ export const encPath = (p) => p.split('/').map(rawurlencode).join('/');
 export const escHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 export const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&');
 /** json_encode(..., JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE): like JSON.stringify, but U+2028/2029 escaped */
-export const jsonEncode = (v, indent) => JSON.stringify(v, null, indent).replace(/ /g, '\\u2028').replace(/ /g, '\\u2029');
+export const jsonEncode = (v, indent) => JSON.stringify(v, null, indent).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 /** PHP 0-indexed byte compare (strcmp) for sorting */
 export const strcmp = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return Buffer.compare(x, y); };
 export const hash36 = (s) => BigInt('0x' + crypto.createHash('sha1').update(s).digest('hex').slice(0, 12)).toString(36);
@@ -81,6 +81,7 @@ export async function httpGet(url, o = {}) {
 
 /** Fetch many URLs ({key: url}) with at most `limit` in flight. Returns {key: response}. */
 export async function httpMulti(urls, limit = 6, o = {}) {
+  limit = Math.max(1, limit); // 0 would start nothing and return no results
   const keys = Object.keys(urls);
   const out = {};
   let next = 0;
@@ -119,7 +120,32 @@ export async function httpJson(url) {
 export function readJson(p, fallback = null) {
   try { const d = JSON.parse(fs.readFileSync(p, 'utf8')); return d ?? fallback; } catch { return fallback; }
 }
-export function writeFile(p, v) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, v); }
+export function writeFile(p, v) {
+  const d = path.dirname(p);
+  try { fs.mkdirSync(d, { recursive: true }); } catch { fail(`cannot create folder ${d} (a file with that name exists?)`); }
+  try { fs.writeFileSync(p, v); } catch { fail(`cannot write ${p}`); }
+}
+/** Decode JSONC (wrangler.jsonc): line and block comments and trailing commas outside strings. Null if invalid. */
+export function jsoncDecode(s) {
+  let out = '';
+  const n = s.length;
+  for (let i = 0; i < n; i++) {
+    const c = s[i];
+    if (c === '"') { // copy a string literal as is
+      let j = i + 1;
+      while (j < n && s[j] !== '"') j += s[j] === '\\' ? 2 : 1;
+      out += s.slice(i, j + 1); i = j; continue;
+    }
+    if (c === '/' && s[i + 1] === '/') { while (i < n && s[i] !== '\n') i++; out += '\n'; continue; }
+    if (c === '/' && s[i + 1] === '*') { const e = s.indexOf('*/', i + 2); if (e < 0) return null; i = e + 1; continue; }
+    if (c === ',') { // drop a comma followed only by whitespace/comments before } or ]
+      const rest = s.slice(i + 1).replace(/^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/, '');
+      if (rest !== '' && (rest[0] === '}' || rest[0] === ']')) continue;
+    }
+    out += c;
+  }
+  try { const d = JSON.parse(out); return d && typeof d === 'object' ? d : null; } catch { return null; }
+}
 export const writeJson = (p, v) => writeFile(p, jsonEncode(v, 4) + '\n');
 export const rrmdir = (d) => fs.rmSync(d, { recursive: true, force: true });
 /** All files below dir: {'/a/b': size}, sorted by path */
@@ -137,7 +163,11 @@ export function listFiles(dir) {
   return Object.fromEntries(Object.entries(o).sort((a, b) => strcmp(a[0], b[0])));
 }
 export function copyTree(src, dst) {
-  for (const rel of Object.keys(listFiles(src))) { fs.mkdirSync(path.dirname(dst + rel), { recursive: true }); fs.copyFileSync(src + rel, dst + rel); }
+  for (const rel of Object.keys(listFiles(src))) {
+    const d = path.dirname(dst + rel);
+    try { fs.mkdirSync(d, { recursive: true }); } catch { fail(`cannot create folder ${d} (a file with that name exists?)`); }
+    try { fs.copyFileSync(src + rel, dst + rel); } catch { fail(`cannot copy ${src}${rel} to ${dst}${rel}`); }
+  }
 }
 
 /** Frontmatter: `key: <json>` lines (JSON ⊂ YAML) — trivially parseable, still human-editable. */
@@ -193,7 +223,17 @@ function basePath(base) { const m = base.match(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([
 export function sitePath(u, base, hosts) {
   const p = resolveUrl(u, base);
   if (!p || !hosts.includes(p.host)) return null;
-  return rawurldecode(p.path);
+  return decodedPath(p.path);
+}
+/** Percent-decode a URL path and remove dot segments again, so an encoded "%2E%2E%2F" cannot climb out of the
+ *  site root (the path is used for file names). Null for paths with NUL bytes. */
+export function decodedPath(pth) {
+  let d = rawurldecode(pth);
+  if (d.includes('\0')) return null;
+  const segs = [];
+  for (const s of d.split('/')) { if (s === '..') { if (segs.length > 1) segs.pop(); } else if (s !== '.') segs.push(s); }
+  d = segs.join('/');
+  return d === '' || d[0] !== '/' ? '/' + d.replace(/^\/+/, '') : d;
 }
 export const CONTENT_QUERY = /^(query-\d+-page|paged|page|page_id|p|cat|tag|author|m|year|monthnum|day|cpage|e-page-[\w-]+|product-page)$/;
 /** Static path for a same-site URL whose query string selects content, else null:
@@ -204,7 +244,8 @@ export function queryPath(u, base, hosts) {
   const kept = parseStrPairs(p.query).filter(([k, v]) => CONTENT_QUERY.test(k) && /^[\w-]+$/.test(v));
   if (!kept.length) return null;
   kept.sort((a, b) => strcmp(a[0], b[0]));
-  const bp = rawurldecode(p.path);
+  const bp = decodedPath(p.path);
+  if (bp === null) return null;
   const key = kept.map(([k, v]) => `${k}=${v}`).join('&');
   const dir = bp.endsWith('/') ? bp : `${bp}/`;
   const to = dir + kept.map(([k, v]) => (/^(paged|page)$/.test(k) ? `page/${v}/` : `${k}/${v}/`)).join('');

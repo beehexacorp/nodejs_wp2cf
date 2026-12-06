@@ -1,14 +1,15 @@
 {
   "name": "nodejs_wp2cf",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "version": "0.1.0",
+  "description": "Migrate a public WordPress site to a static site on Cloudflare Workers (Node.js edition of wp2cf, no Astro)",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "bin": { "wp2cf": "bin/wp2cf" },
+  "engines": { "node": ">=22" },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "bash test/build-parity.sh && bash test/full-smoke.sh"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "dependencies": {
     "css-select": "^7.0.0",
     "domutils": "^4.1.2",

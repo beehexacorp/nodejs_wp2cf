@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// wp2cf command line entry point (Node.js edition): dispatches to skills/nodejs_wp2cf/scripts/*.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fs.realpathSync(fileURLToPath(import.meta.url)));
+const scripts = path.join(here, '..', 'skills', 'nodejs_wp2cf', 'scripts');
+const node = {
+  survey: 'survey.mjs', export: 'export.mjs', scaffold: 'scaffold.mjs', build: 'build.mjs',
+  verify: 'verify.mjs', compare: 'compare.mjs', summary: 'summary.mjs',
+};
+const sh = { migrate: 'run.sh', deploy: 'deploy.sh' };
+const [cmd = 'help', ...args] = process.argv.slice(2);
+const version = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8')).version;
+
+let argv;
+if (cmd === '--version' || cmd === 'version') { console.log(`wp2cf ${version} (nodejs_wp2cf)`); process.exit(0); }
+if (Object.hasOwn(node, cmd)) {
+  // same config file as run.sh / deploy.sh (they source it themselves): load it for the Node steps too, so
+  // WP2CF_CHROME, WP2CF_PREVIEW_ZONE etc. also apply when a step is run on its own
+  const conf = process.env.WP2CF_CONFIG || path.join(os.homedir(), '.config/wp2cf/env');
+  if (fs.existsSync(conf) && fs.statSync(conf).isFile()) {
+    const r = spawnSync('bash', ['-c', 'set -a; . "$1" >/dev/null 2>&1; env -0', '_', conf], { encoding: 'utf8' });
+    for (const kv of (r.stdout ?? '').split('\0')) {
+      const i = kv.indexOf('=');
+      if (i < 0) continue;
+      const k = kv.slice(0, i), v = kv.slice(i + 1);
+      if ((k.startsWith('WP2CF_') || k.startsWith('CLOUDFLARE_') || k === 'PUBLIC_PREVIEW') && process.env[k] !== v) process.env[k] = v;
+    }
+  }
+  argv = [process.execPath, path.join(scripts, node[cmd]), ...args];
+} else if (Object.hasOwn(sh, cmd)) {
+  argv = ['bash', path.join(scripts, sh[cmd]), ...args];
+} else {
+  process.stderr.write(`wp2cf: migrate a public WordPress site to a static site on Cloudflare Workers (Node.js edition)
+
+Usage: wp2cf <command> [args]
+  migrate <url> [workspace] [--full]   whole pipeline (sample of 3 pages unless --full)
+  survey <url> --out <ws>              WordPress check + inspect the site (exit 3: not WordPress)
+  export --out <ws>                    REST + crawl, download assets
+  scaffold --out <ws>                  wrangler.jsonc, _redirects, _headers
+  build --out <ws> [--preview]         write dist/
+  verify --out <ws>                    URL coverage, broken links
+  compare --out <ws> --target <url>    visual diff old vs new
+  deploy <ws> preview|production       deploy with wrangler
+  summary <ws>                         JSON summary of a run
+  --version                            print the version
+
+`);
+  process.exit(cmd === 'help' ? 0 : 2);
+}
+const r = spawnSync(argv[0], argv.slice(1), { stdio: 'inherit' });
+process.exit(r.status ?? 1);

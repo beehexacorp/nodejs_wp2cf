@@ -37,7 +37,7 @@ const frag = (ids) => (ids ?? []).map((id) => fragments[id] ?? '').join('\n');
 const attrEsc = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 function render(it, shellsMap, defShell) {
-  const shell = it.shell && shellsMap[it.shell] ? shellsMap[it.shell] : defShell;
+  const shell = it.fullBody ? { before: '', after: '' } : (it.shell && shellsMap[it.shell] ? shellsMap[it.shell] : defShell);
   const title = escHtml(it.title ?? '');
   const fill = (h) => markCurrent(h, it.permalink).replaceAll('<!--WP2CF-TITLE-->', title);
   const html = fill(shell.before) + it.body + fill(shell.after);
@@ -90,6 +90,6 @@ const entries = posts.slice(0, 20).map((p) => {
 });
 writeFile(`${dist}/feed.xml`, '<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0"><channel><title>' + escHtml(site.name) + '</title><link>' + escHtml(site.origin.replace(/\/+$/, '') + site.basePath) + '</link><description>' + escHtml(site.description ?? '') + '</description>\n' + entries.join('\n') + '\n</channel></rss>\n');
 
-if (preview) fs.appendFileSync(`${dist}/_headers`, '\n/*\n  X-Robots-Tag: noindex, nofollow\n');
+if (preview) { try { fs.appendFileSync(`${dist}/_headers`, '\n/*\n  X-Robots-Tag: noindex, nofollow\n'); } catch { fail(`cannot write ${dist}/_headers (preview noindex header)`); } }
 logmsg(`built ${items.length} pages → ${dist}` + (preview ? ' (preview, noindex)' : ''));
 console.log(JSON.stringify({ pages: items.length, dist, preview }));
