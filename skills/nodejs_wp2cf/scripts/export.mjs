@@ -372,7 +372,7 @@ for (const [k, ps] of groups) {
   const S = picks.map(prepare);
   const diffs = [];
   for (let i = 1; i < S.length; i++) diffPaths(S[0], S[0].doc.body, S[i], S[i].doc.body, [], diffs);
-  rootPath.set(k, diffs.length ? lca(diffs) : null); if (process.env.WP2CF_DEBUG) process.stderr.write('DBG ' + JSON.stringify([k, picks, S.map((x) => x.pageTitle), diffs]) + '\n');
+  rootPath.set(k, diffs.length ? lca(diffs) : null);
 }
 
 // URL a page had on the old site (base for its relative asset references)
