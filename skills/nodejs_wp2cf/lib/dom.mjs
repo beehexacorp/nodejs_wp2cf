@@ -16,6 +16,7 @@ const kidsOf = (n) => (n.name === 'template' ? [] : n.children || []);
 // css-select adapter = domutils, but never descending into <template> content (same as querySelectorAll in a browser/PHP)
 const csAdapter = {
   ...DU,
+  isTag: isEl,
   getChildren: (n) => kidsOf(n),
   existsOne: (test, elems) => elems.some((e) => isEl(e) && (test(e) || DU.existsOne(test, kidsOf(e)))),
   findAll: (test, nodes) => {
