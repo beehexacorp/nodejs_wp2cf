@@ -1,0 +1,19 @@
+{
+  "name": "nodejs_wp2cf",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "css-select": "^7.0.0",
+    "domutils": "^4.1.2",
+    "parse5": "^8.1.1",
+    "parse5-htmlparser2-tree-adapter": "^8.0.2",
+    "pngjs": "^7.0.0"
+  }
+}
