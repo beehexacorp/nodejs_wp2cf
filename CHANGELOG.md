@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New `test/export-parity.sh`, fully offline: re-exports a saved workspace with both editions while all HTTP goes to a
+  closed local proxy port and the saved `public/` is reused, so it never contacts the site the workspace came from.
 - build: the old-query redirect script on a page now writes non-ASCII targets as `\uXXXX`, like PHP (it was the
   only byte difference, on pages with Vietnamese URLs and `?paged=` links). The test fixture covers this case now.
 

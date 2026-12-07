@@ -137,6 +137,10 @@ The tests run this edition and php_wp2cf (expected at `../php_wp2cf`, or set `PH
 
 ```bash
 bash test/build-parity.sh [workspace]   # both static generators on one exported workspace: dist/ must match
+bash test/export-parity.sh <workspace>  # export (from saved raw HTML) + scaffold + build on copies of a real
+                                        # workspace: content/, public/, dist/ must match (no live-site drift);
+                                        # fully offline: HTTP goes to a closed local proxy port (Node 22.21+,
+                                        # NODE_USE_ENV_PROXY), saved public/ reused
 bash test/pipeline-parity.sh            # whole pipeline, full + sample, on a local WordPress-shaped fixture:
                                         # content/, public/, dist/ must match; prints coverage + visual diff
 bash test/full-smoke.sh                 # query aliases, recursive CSS assets, non-WordPress site → exit 3
@@ -151,7 +155,7 @@ Results on 2026-12-06:
 | Real Bricks site, sample | Node | 100% (3/3) | 0.00% (6 shots) | identical except one per-request nonce the live site changes on every fetch |
 | Real Bricks site, sample | PHP | 100% (3/3) | 0.00% (6 shots) | |
 
-`build-parity.sh` on the real site's PHP workspace: 169 of 169 output files identical.
+`build-parity.sh` on the real site's PHP workspace: 169 of 169 output files identical. `export-parity.sh` on a saved sample workspace of the same site (2026-12-07): 7 content, 163 public and 169 dist files identical.
 
 ## Limits
 
